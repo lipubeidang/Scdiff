@@ -108,6 +108,10 @@ def main():
     args.mc_strength = 0.0
     args.fast_val = True
     args.fast_test = True
+    if args.disable_pridge:
+        # Strict checkpoint loading must know the bridge is disabled before
+        # experiment construction; clearing it afterwards is too late.
+        args.use_prior_bridge = False
     exp = make_exp(args)
     if args.disable_pridge:
         exp.prior_terminal_bridge = None

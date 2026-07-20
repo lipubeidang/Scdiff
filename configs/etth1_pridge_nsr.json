@@ -1,5 +1,5 @@
 {
-  "scope": "pure NsDiff + distributional PRIDGE + reverse-chain NSR",
+  "scope": "NsDiff + distributional PRIDGE + complete NSR without PST",
   "dataset": {
     "name": "ETTh1",
     "path": "./data/ETTh1/ETTh1.csv",
@@ -39,6 +39,16 @@
     "identity_weight": 0.05,
     "strength_grid": [0.0, 0.25, 0.5, 0.75, 1.0]
   },
+  "complete_nsr": {
+    "enabled": true,
+    "reverse_chain_adapter": true,
+    "conditional_residual_gate": true,
+    "context_center_transport": true,
+    "fit_cases": 128,
+    "context_selection": "validation_only",
+    "test_targets_used_for_selection": false,
+    "pst": false
+  },
   "training": {
     "batch_size": 32,
     "epochs": 10,
@@ -57,9 +67,6 @@
   "disabled_modules": [
     "PST",
     "SSSC",
-    "conditional_residual_gate",
-    "context_center_transport",
-    "baseline_residual_restoration",
     "periodic_output_calibration",
     "oracle_prior",
     "marginal_consistency",

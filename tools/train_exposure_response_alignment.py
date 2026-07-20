@@ -149,6 +149,8 @@ def adapter_update(
     t,
     identity_weight,
     target_mode,
+    group_size=1,
+    state_weight=0.0,
 ):
     rollout_x0, rollout_eps, rollout_sigma, t_tensor = response_pair(
         exp, batch_x, batch_x_mark, rollout_state, prior, gx, t
@@ -165,9 +167,7 @@ def adapter_update(
     else:
         target_error = (exact_x0 - rollout_x0) / scale
         exact_target = torch.zeros_like(target_error)
-    target = target_error.clamp(
-        -adapter.max_ratio, adapter.max_ratio
-    )
+    target = target_error.clamp(-adapter.max_ratio, adapter.max_ratio)
     prediction = adapter.normalized_delta(
         history,
         rollout_state.detach(),
@@ -190,6 +190,29 @@ def adapter_update(
         t,
         exp.model.num_timesteps,
     )
+
+    def group_center(value):
+        """Pool one shared correction for each free-running trajectory group."""
+        size = max(1, int(group_size))
+        if size == 1:
+            return value
+        if value.shape[0] % size != 0:
+            raise ValueError(
+                f"training batch {value.shape[0]} is not divisible by "
+                f"train_group_size={size}"
+            )
+        cases = value.shape[0] // size
+        grouped = value.reshape(cases, size, *value.shape[1:])
+        shared = grouped.mean(dim=1, keepdim=True)
+        return shared.expand_as(grouped).reshape_as(value)
+
+    # The deployed adapter applies one location correction to all stochastic
+    # trajectories of a forecast case.  Pool the training target and prediction
+    # the same way so training sees the same state distribution as inference.
+    prediction = group_center(prediction)
+    identity_prediction = group_center(identity_prediction)
+    target = group_center(target)
+    exact_target = group_center(exact_target)
     response_loss = F.smooth_l1_loss(prediction, target, beta=0.1)
     if str(target_mode) == "truth":
         identity_loss = F.smooth_l1_loss(
@@ -200,7 +223,29 @@ def adapter_update(
     late_weight = 0.25 + 0.75 * (
         1.0 - float(t) / float(max(exp.model.num_timesteps - 1, 1))
     )
-    loss = late_weight * response_loss + float(identity_weight) * identity_loss
+    corrected_x0_train = rollout_x0 + prediction * scale
+    if float(state_weight) > 0.0 and int(t) > 0:
+        rollout_mean = learned_mean(
+            exp, rollout_state, corrected_x0_train, prior, gx, t_tensor
+        )
+        with torch.no_grad():
+            exact_mean, _exact_variance = _true_posterior(
+                exp, exact_state, truth, prior, gx, t
+            )
+        # This is the exposure-bias objective: after consuming a free-running
+        # Y_t, align the next state Y_{t-1} with the state distribution used in
+        # denoiser training.  Center pooling leaves ensemble residuals intact.
+        state_error = group_center((rollout_mean - exact_mean) / scale)
+        state_loss = F.smooth_l1_loss(
+            state_error, torch.zeros_like(state_error), beta=0.1
+        )
+    else:
+        state_loss = response_loss.new_zeros(())
+    loss = (
+        late_weight * response_loss
+        + float(identity_weight) * identity_loss
+        + float(state_weight) * state_loss
+    )
     optimizer.zero_grad(set_to_none=True)
     loss.backward()
     torch.nn.utils.clip_grad_norm_(adapter.parameters(), 1.0)
@@ -218,6 +263,7 @@ def adapter_update(
             t,
             exp.model.num_timesteps,
         )
+        corrected_prediction = group_center(corrected_prediction)
         corrected_x0 = rollout_x0 + corrected_prediction * scale
         target_rms = float(_rms(target))
         reference_x0 = truth if str(target_mode) == "truth" else exact_x0
@@ -232,6 +278,7 @@ def adapter_update(
         "loss": float(loss.detach()),
         "response_loss": float(response_loss.detach()),
         "identity_loss": float(identity_loss.detach()),
+        "state_loss": float(state_loss.detach()),
         "target_rms": target_rms,
         "response_rms_before": before_rms,
         "response_rms_after": after_rms,
@@ -249,6 +296,8 @@ def train_adapter(
     identity_weight,
     rollout_start,
     target_mode,
+    train_group_size=1,
+    state_weight=0.0,
 ):
     freeze_base(exp)
     optimizer = torch.optim.AdamW(
@@ -265,6 +314,14 @@ def train_adapter(
             if batch_index >= int(train_batches):
                 break
             batch_x, batch_x_mark, truth, history, prior, gx = prepare_batch(exp, batch)
+            size = max(1, int(train_group_size))
+            if size > 1:
+                batch_x = batch_x.repeat_interleave(size, dim=0)
+                batch_x_mark = batch_x_mark.repeat_interleave(size, dim=0)
+                truth = truth.repeat_interleave(size, dim=0)
+                history = history.repeat_interleave(size, dim=0)
+                prior = prior.repeat_interleave(size, dim=0)
+                gx = gx.repeat_interleave(size, dim=0)
             exact_state, rollout_state = paired_terminal_start(
                 exp, truth, prior, gx, rollout_start=rollout_start
             )
@@ -288,6 +345,8 @@ def train_adapter(
                     t,
                     identity_weight,
                     target_mode,
+                    size,
+                    state_weight,
                 )
                 with torch.no_grad():
                     exact_mean, exact_variance = _true_posterior(
@@ -322,6 +381,8 @@ def train_adapter(
                 0,
                 identity_weight,
                 target_mode,
+                size,
+                state_weight,
             )
             for key, value in stats.items():
                 sums[key] += value
@@ -514,6 +575,18 @@ def main():
     parser.add_argument("--max_ratio", type=float, default=2.0)
     parser.add_argument("--identity_weight", type=float, default=0.05)
     parser.add_argument(
+        "--train_group_size",
+        type=int,
+        default=1,
+        help="Number of coupled free-running trajectories per training case.",
+    )
+    parser.add_argument(
+        "--state_weight",
+        type=float,
+        default=0.0,
+        help="Weight for direct next-state Y_(t-1) distribution alignment.",
+    )
+    parser.add_argument(
         "--train_start", choices=("exact", "pridge"), default="exact"
     )
     parser.add_argument(
@@ -554,6 +627,12 @@ def main():
         # loader does not demand bridge weights from a baseline checkpoint.
         args.use_prior_bridge = False
     exp = make_exp(args)
+    if args.center_only and int(args.minisample) <= 1:
+        print(
+            "[response-align] WARNING: center_only needs minisample > 1; "
+            "with minisample=1 it is an identity operation.",
+            flush=True,
+        )
     if args.disable_pridge:
         exp.prior_terminal_bridge = None
     adapter = ExposureResponseAdapter(
@@ -575,6 +654,8 @@ def main():
         args.identity_weight,
         args.train_start,
         args.target_mode,
+        args.train_group_size,
+        args.state_weight,
     )
     adapter.eval()
     adapter_path = out_dir / f"exposure_response_adapter_seed{args.seed}.pth"

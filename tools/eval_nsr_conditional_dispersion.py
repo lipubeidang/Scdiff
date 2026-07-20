@@ -242,6 +242,9 @@ def main():
             "corrected_test": corrected_test["preds"],
             "truth_test": baseline_test["truths"],
         }
+        for name in ("anchor", "gx", "trend", "last", "hist_scale"):
+            paired[f"{name}_val"] = baseline_val[name]
+            paired[f"{name}_test"] = baseline_test[name]
         torch.save(paired, cache_path)
         print(f"[nsr-cond] wrote paired predictions to {cache_path}", flush=True)
 

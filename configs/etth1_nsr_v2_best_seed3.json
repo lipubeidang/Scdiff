@@ -1,0 +1,41 @@
+{
+  "dataset": "ETTh1",
+  "training_seed": 3,
+  "evaluation_seed": 20260802,
+  "pst_enabled": false,
+  "selection": {
+    "uses_test_truth": false,
+    "temperature_score": "validation_CRPS + 2.0 * validation_QICE",
+    "active_reverse_steps": "19..1",
+    "target_mode": "truth",
+    "next_state_alignment_weight": 0.25
+  },
+  "nsdiff_baseline": {
+    "checkpoint": "D:/vsproject/TIMESERIES/NsDiff/results/runs/NsDiff_ETTh1_linear_base/ETTh1/w168h1s192/0acd633191bdca0fc5084e1efbc74694",
+    "crps": 0.4169880151748657,
+    "qice": 0.020401787012815475
+  },
+  "pure_nsr": {
+    "adapter": "results/nsr_v2_screen/ETTh1/pure_seed3_state025/exposure_response_adapter_seed3.pth",
+    "reverse_strength": 0.25,
+    "context_variant": "patch_channel_8",
+    "residual_temperature": 1.6,
+    "crps": 0.39920908212661743,
+    "qice": 0.024363839998841286,
+    "relative_crps_improvement_vs_nsdiff": 0.04263655645065146,
+    "result": "results/nsr_v2_screen/ETTh1/pure_seed3_final_qice2/nsr_context_transport.json"
+  },
+  "scdiff_pridge_plus_nsr": {
+    "checkpoint": "D:/vsproject/TIMESERIES/NsDiff/results/runs/NsDiff_ETTh1_linear_PRIOR_DISTRIBUTIONAL_BRIDGE/ETTh1/w168h1s192/1b9a223b2d2845fb77559cd3cd6c7134",
+    "adapter": "results/nsr_v2_screen/ETTh1/pridge_seed3_state025/exposure_response_adapter_seed3.pth",
+    "reverse_strength": 0.5,
+    "context_variant": "patch_channel_8",
+    "residual_temperature": 1.8,
+    "pridge_crps": 0.3993576169013977,
+    "crps": 0.37984228134155273,
+    "qice": 0.0200892835855484,
+    "relative_crps_improvement_vs_pridge": 0.04886681694282884,
+    "relative_crps_improvement_vs_nsdiff": 0.08908105864322269,
+    "result": "results/nsr_v2_screen/ETTh1/pridge_seed3_final_qice2/nsr_context_transport.json"
+  }
+}

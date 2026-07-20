@@ -311,6 +311,11 @@ def main():
     parser.add_argument("--gate_batch_size", type=int, default=4096)
     parser.add_argument("--lr", type=float, default=0.001)
     parser.add_argument("--eval_every", type=int, default=5)
+    parser.add_argument(
+        "--disable_pridge",
+        action="store_true",
+        help="Disable PriorTerminalBridge for a pure-NSR ablation.",
+    )
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir)
@@ -321,6 +326,8 @@ def main():
     args.mc_strength = 0.0
     args.fast_val = True
     args.fast_test = True
+    if args.disable_pridge:
+        args.use_prior_bridge = False
     exp = make_exp(args)
     adapter = ExposureResponseAdapter(
         exp.dataset.num_features, hidden=args.hidden, max_ratio=args.max_ratio
